@@ -20,11 +20,16 @@ import kotlin.coroutines.resumeWithException
 object FirestoreArchiver {
     private const val TAG = "FirestoreArchiver"
 
-    fun docToVaultRecord(doc: com.google.firebase.firestore.DocumentSnapshot): LocalHistoryVault {
+    fun docToVaultRecord(doc: com.google.firebase.firestore.DocumentSnapshot, fallbackEmail: String = ""): LocalHistoryVault {
         val sessionId = doc.getString("Session_ID")
             ?: doc.getString("recordId")
             ?: doc.getString("sessionId")
             ?: doc.id
+
+        val userEmail = doc.getString("user_email")
+            ?: doc.getString("userEmail")
+            ?: doc.getString("userid")
+            ?: fallbackEmail
 
         val currentTag = doc.getString("Current_Tag")
             ?: doc.getString("subject")
@@ -116,7 +121,8 @@ object FirestoreArchiver {
             is_synced_to_firestore = 1,
             mode = timerMode.uppercase(),
             timeline_json = timelineJsonArray.toString(),
-            timeline = timelineList
+            timeline = timelineList,
+            userEmail = userEmail
         )
     }
 
@@ -180,25 +186,6 @@ object FirestoreArchiver {
                 }
             }
 
-            // Query collectionGroup("sessions") for daily_records
-            try {
-                val snap3 = suspendCancellableCoroutine<com.google.firebase.firestore.QuerySnapshot?> { cont ->
-                    firestore.collectionGroup("sessions")
-                        .get()
-                        .addOnCompleteListener { task ->
-                            if (task.isSuccessful) cont.resume(task.result) else cont.resume(null)
-                        }
-                }
-                snap3?.documents?.forEach { doc ->
-                    val sId = doc.getString("Session_ID") ?: doc.getString("recordId") ?: doc.id
-                    if (sId.isNotEmpty() && !documentsMap.containsKey(sId)) {
-                        documentsMap[sId] = doc
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Error querying collectionGroup sessions: ${e.message}")
-            }
-
             if (documentsMap.isEmpty()) {
                 return Pair(true, "No records found in Firestore")
             }
@@ -207,7 +194,7 @@ object FirestoreArchiver {
             var count = 0
 
             for ((_, doc) in documentsMap) {
-                val vaultRecord = docToVaultRecord(doc)
+                val vaultRecord = docToVaultRecord(doc, sanitizedEmail)
                 if (vaultRecord.record_id.isNotEmpty()) {
                     db.localHistoryVaultDao().insertRecord(vaultRecord)
                     count++
@@ -252,28 +239,11 @@ object FirestoreArchiver {
                         }
                 }
                 if (docSnap != null && docSnap.exists()) {
-                    val vaultRecord = docToVaultRecord(docSnap)
+                    val vaultRecord = docToVaultRecord(docSnap, email)
                     db.localHistoryVaultDao().insertRecord(vaultRecord)
                     com.example.util.FocusTimerManager.reloadFocusRecordsFromDb(context)
                     return vaultRecord
                 }
-            }
-
-            // Also search daily_records subcollections or group
-            val querySnap = suspendCancellableCoroutine<com.google.firebase.firestore.QuerySnapshot?> { cont ->
-                firestore.collectionGroup("sessions")
-                    .whereEqualTo("recordId", trimmedId)
-                    .get()
-                    .addOnCompleteListener { task ->
-                        if (task.isSuccessful) cont.resume(task.result) else cont.resume(null)
-                    }
-            }
-            if (querySnap != null && !querySnap.isEmpty) {
-                val docSnap = querySnap.documents.first()
-                val vaultRecord = docToVaultRecord(docSnap)
-                db.localHistoryVaultDao().insertRecord(vaultRecord)
-                com.example.util.FocusTimerManager.reloadFocusRecordsFromDb(context)
-                return vaultRecord
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching single session $trimmedId from Firestore", e)
@@ -303,10 +273,15 @@ object FirestoreArchiver {
         val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val dateString = sdfDate.format(Date(startTimestamp))
 
+        val sanitizedEmail = DevicePresenceManager.sanitizeEmail(email)
+
         // Construct unified Firestore payload map (both camelCase and PascalCase keys)
         val payloadMap = hashMapOf<String, Any>(
             "Session_ID" to sessionId,
             "recordId" to sessionId,
+            "user_email" to sanitizedEmail,
+            "userEmail" to sanitizedEmail,
+            "userid" to sanitizedEmail,
             "Current_Tag" to currentTag,
             "subject" to currentTag,
             "Current_Task" to currentTask,
@@ -337,7 +312,6 @@ object FirestoreArchiver {
         )
 
         var isSyncedSuccessfully = false
-        val sanitizedEmail = DevicePresenceManager.sanitizeEmail(email)
 
         // 1. Primary Upload: Attempt direct Firestore set to all relevant collections
         try {
@@ -407,7 +381,8 @@ object FirestoreArchiver {
             is_synced_to_firestore = if (isSyncedSuccessfully) 1 else 0,
             mode = timerMode.uppercase(),
             timeline_json = timelineJsonString,
-            timeline = timeline
+            timeline = timeline,
+            userEmail = sanitizedEmail
         )
 
         withContext(Dispatchers.IO) {

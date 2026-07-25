@@ -5058,7 +5058,7 @@ fun GoogleDocumentViewer(viewModel: AppViewModel, title: String, docUrl: String,
         docUrl.contains("/file/d/") || 
         docUrl.contains("preview")
     }
-    var isDesktopMode by remember(docUrl) { mutableStateOf(!isPdfOrDrive) } // Default to desktop to prevent mobile redirect blank screens, but mobile mode by default for PDFs/Drive documents!
+    var isDesktopMode by remember(docUrl) { mutableStateOf(true) } // Enforce desktop mode to prevent mobile view redirects and ensure full features!
     var isF11Mode by remember { mutableStateOf(false) }
     var isRibbonVisible by remember { mutableStateOf(true) }
     var webViewInstance by remember { mutableStateOf<android.webkit.WebView?>(null) }
@@ -5417,23 +5417,6 @@ fun GoogleDocumentViewer(viewModel: AppViewModel, title: String, docUrl: String,
                         )
                     }
 
-                    // Desktop Mode Toggle
-                    IconButton(onClick = {
-                        isDesktopMode = !isDesktopMode
-                        webViewInstance?.settings?.apply {
-                            userAgentString = if (isDesktopMode) desktopUserAgent else mobileUserAgent
-                            useWideViewPort = isDesktopMode
-                            loadWithOverviewMode = isDesktopMode
-                        }
-                        webViewInstance?.reload()
-                    }) {
-                        Icon(
-                            imageVector = if (isDesktopMode) Icons.Default.Laptop else Icons.Default.StayCurrentPortrait,
-                            contentDescription = "Toggle Desktop Editor Mode",
-                            tint = if (isDesktopMode) Color(0xFF29B6F6) else Color.White
-                        )
-                    }
-
                     // Immersive Mode Toggle (F11 Style)
                     IconButton(onClick = { isF11Mode = !isF11Mode }) {
                         Icon(
@@ -5443,21 +5426,36 @@ fun GoogleDocumentViewer(viewModel: AppViewModel, title: String, docUrl: String,
                         )
                     }
 
-                    if (fileInfo != null) {
-                        var showDropdown by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(onClick = { showDropdown = true }) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "More Options",
-                                    tint = Color.White
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showDropdown,
-                                onDismissRequest = { showDropdown = false },
-                                modifier = Modifier.background(Color(0xFF16161B))
-                            ) {
+                    var showDropdown by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { showDropdown = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More Options",
+                                tint = Color.White
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showDropdown,
+                            onDismissRequest = { showDropdown = false },
+                            modifier = Modifier.background(Color(0xFF16161B))
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Open in Drive Web View", color = Color.White, fontSize = 13.sp) },
+                                onClick = {
+                                    showDropdown = false
+                                    try {
+                                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(docUrl))
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        android.widget.Toast.makeText(context, "Cannot open link: ${e.localizedMessage}", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = Color(0xFF29B6F6), modifier = Modifier.size(16.dp))
+                                }
+                            )
+                            if (fileInfo != null) {
                                 DropdownMenuItem(
                                     text = { Text("Copy Link (Public Editor)", color = Color.White, fontSize = 13.sp) },
                                     onClick = {
@@ -5691,8 +5689,8 @@ fun GoogleDocumentViewer(viewModel: AppViewModel, title: String, docUrl: String,
                                     allowContentAccess = true
                                     mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                     
-                                    // Use Desktop Mode by default to enable full Docs/Sheets Editing features online!
-                                    userAgentString = if (isDesktopMode) desktopUserAgent else mobileUserAgent
+                                    // Enforce Desktop Mode to enable full Docs/Sheets/PDF features online!
+                                    userAgentString = desktopUserAgent
                                 }
                                 
                                 webViewClient = object : android.webkit.WebViewClient() {
@@ -5873,70 +5871,51 @@ fun GoogleDocumentViewer(viewModel: AppViewModel, title: String, docUrl: String,
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    if (!isF11Mode) {
-                        // Zoom Out Floating Action Bubble in the Top Right Corner (Aligns to top end of the document Box)
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 16.dp, end = 16.dp)
-                                .size(42.dp)
-                                .background(Color.Black.copy(alpha = 0.8f), shape = androidx.compose.foundation.shape.CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.15f), shape = androidx.compose.foundation.shape.CircleShape)
-                                .clickable {
-                                    webViewInstance?.zoomOut()
-                                    android.widget.Toast.makeText(context, "Zooming Out PDF...", android.widget.Toast.LENGTH_SHORT).show()
-                                },
-                            contentAlignment = Alignment.Center
+                    // Bottom Right Action Controls: Document Outline Toggle & Normal Screen Toggle
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(bottom = 24.dp, end = 24.dp)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ZoomOut,
-                                contentDescription = "Zoom Out PDF",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        // Floating Right-Hand Corner Action Bubble controls (Toggle Outline)
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 16.dp)
-                        ) {
-                            // Floating Outline Button to open TOC Outline quickly
+                            // Document Outline Toggle Button in Bottom Right Corner
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .background(Color.Black.copy(alpha = 0.8f), shape = androidx.compose.foundation.shape.CircleShape)
-                                    .border(1.dp, Color.White.copy(alpha = 0.15f), shape = androidx.compose.foundation.shape.CircleShape)
+                                    .size(44.dp)
+                                    .background(Color.Black.copy(alpha = 0.85f), shape = androidx.compose.foundation.shape.CircleShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), shape = androidx.compose.foundation.shape.CircleShape)
                                     .clickable { showTocPanel = !showTocPanel },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Toc,
-                                    contentDescription = "Toggle Table of Contents",
+                                    contentDescription = "Toggle Document Outline",
                                     tint = if (showTocPanel) Color(0xFFFFB74D) else Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
-                        }
-                    } else {
-                        // In Fullscreen Mode: ONLY ONE BUTTON ON BOTTOM RIGHT CORNER TO GET BACK TO NORMAL SCREEN
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(bottom = 24.dp, end = 24.dp)
-                                .size(48.dp)
-                                .background(Color.Black.copy(alpha = 0.85f), shape = androidx.compose.foundation.shape.CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), shape = androidx.compose.foundation.shape.CircleShape)
-                                .clickable { isF11Mode = false },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FullscreenExit,
-                                contentDescription = "Exit Fullscreen",
-                                tint = Color(0xFF29B6F6),
-                                modifier = Modifier.size(24.dp)
-                            )
+
+                            if (isF11Mode) {
+                                // Normal Screen / Exit Fullscreen Button in Bottom Right Corner
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .background(Color.Black.copy(alpha = 0.85f), shape = androidx.compose.foundation.shape.CircleShape)
+                                        .border(1.dp, Color.White.copy(alpha = 0.25f), shape = androidx.compose.foundation.shape.CircleShape)
+                                        .clickable { isF11Mode = false },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FullscreenExit,
+                                        contentDescription = "Exit Fullscreen",
+                                        tint = Color(0xFF29B6F6),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

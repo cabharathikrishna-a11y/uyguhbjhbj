@@ -382,8 +382,70 @@ object StateReconciliationHelper {
     }
 
     /**
+     * Session Records & Cloud Vault Compliance Checker:
+     * Audits local history vault records against Firestore cloud vault.
+     * 1. Finds all unsynced records (is_synced_to_firestore == 0) in local_history_vault.
+     * 2. Direct-syncs each pending session record to Firestore direct vault.
+     * 3. Upon successful Firestore write verification, updates is_synced_to_firestore = 1.
+     * 4. Downloads missing remote cloud session records into local vault to guarantee 100% parity.
+     */
+    suspend fun runSessionRecordComplianceCheck(context: Context, database: AppDatabase) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        try {
+            Log.i(TAG, "[Compliance Checker] Running Vault & Cloud Session Records audit...")
+            val email = com.example.api.DynamicCommandManager.activeEmail
+            val sanitizedEmail = com.example.api.DevicePresenceManager.sanitizeEmail(email)
+            val vaultDao = database.localHistoryVaultDao()
+
+            // 1. Audit unsynced local records (is_synced_to_firestore = 0)
+            val unsyncedLocalRecords = vaultDao.getUnsyncedRecords()
+            if (unsyncedLocalRecords.isNotEmpty()) {
+                Log.d(TAG, "[Compliance Checker] Found ${unsyncedLocalRecords.size} unsynced vault records. Synchronizing to Firestore Cloud Vault...")
+                for (record in unsyncedLocalRecords) {
+                    try {
+                        val payload = com.example.api.SessionPayload(
+                            sessionId = record.record_id,
+                            startTimestamp = record.start_time_ms,
+                            endTimestamp = record.end_time_ms,
+                            timeline = record.timeline ?: emptyList()
+                        )
+                        com.example.api.FirestoreArchiver.archiveSessionPayload(
+                            context = context,
+                            email = email,
+                            payload = payload,
+                            timerMode = record.mode,
+                            currentTask = record.task_title ?: "General Focus",
+                            currentTag = record.subject
+                        )
+                        vaultDao.insertRecord(record.copy(is_synced_to_firestore = 1))
+                        Log.d(TAG, "[Compliance Checker] Successfully synced record ${record.record_id} to cloud vault and marked synced (=1).")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "[Compliance Checker] Error syncing vault record ${record.record_id}", e)
+                    }
+                }
+            } else {
+                Log.d(TAG, "[Compliance Checker] All local vault records are fully synchronized with Cloud Vault.")
+            }
+
+            // 2. Pull remote history from Firestore cloud vault to catch missing remote records
+            if (sanitizedEmail.isNotEmpty()) {
+                try {
+                    com.example.api.FirestoreArchiver.pullAndSyncFocusHistoryFromFirestore(context, sanitizedEmail)
+                } catch (e: Exception) {
+                    Log.e(TAG, "[Compliance Checker] Error pulling cloud vault history", e)
+                }
+            }
+
+            // 3. Ensure device focus stats match latest vault totals
+            com.example.api.DevicePresenceManager.updateDeviceFocusStats(context, email)
+            Log.i(TAG, "[Compliance Checker] Vault & Cloud session compliance check completed successfully.")
+        } catch (e: Exception) {
+            Log.e(TAG, "[Compliance Checker] Exception in compliance check protocol", e)
+        }
+    }
+
+    /**
      * Executes double-entry consistency audit, cascades parent closures, repairs orphaned nodes,
-     * flushes all SQLite WAL checkpoints completely to prevent data loss in background standbys.
+     * audits vault & cloud compliance, flushes all SQLite WAL checkpoints completely.
      */
     suspend fun runUnifiedReconciliation(context: Context, database: AppDatabase) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         Log.i(TAG, "Beginning unified state reconciliation protocol across Task Engine & Finance and disk persistence...")
@@ -391,6 +453,7 @@ object StateReconciliationHelper {
         try {
             reconcileTaskEngine(database)
             reconcileFinanceTracker(database)
+            runSessionRecordComplianceCheck(context, database)
         } catch (e: Exception) {
             Log.e(TAG, "Error during unified state reconciliation", e)
         }

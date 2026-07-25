@@ -1601,23 +1601,25 @@ object FocusTimerManager {
         
         val appContext = context.applicationContext
         val email = com.example.api.DynamicCommandManager.activeEmail
-        if (email.isNotEmpty()) {
-            val timeline = com.example.api.DynamicCommandManager.currentTimelineFlow.value
-            val task = _attachedTask.value?.title ?: "Focus Session"
-            val tag = _attachedTag.value.ifEmpty { "Study" }
-            com.example.api.DynamicCommandManager.executeMidSessionCommand("paused", timeline, "pomodoro", task, tag)
-        }
-        
-        appendTimelineEvent(appContext, "PAUSE")
-        com.example.util.FocusSessionDbHelper.handlePauseFocus(appContext)
-        
-        // ONLY bank time if we are actively focusing
+        val timelineBeforePause = com.example.api.DynamicCommandManager.currentTimelineFlow.value
+
+        val chunkMs = getCurrentChunkMs()
+        setLastResumeTimeMs(null) // Wipes out active live-tracking
+
         if (_isFocusPhase.value && !_wasStartedFromStopwatch.value) {
-            val chunkMs = getCurrentChunkMs()
-            _accumulatedSessionTimeMs.value += chunkMs
+            if (timelineBeforePause.isEmpty()) {
+                _accumulatedSessionTimeMs.value += chunkMs
+            }
             _cumulativeSessionFocusSeconds.value = (_accumulatedSessionTimeMs.value / 1000).toInt()
         }
-        setLastResumeTimeMs(null) // Wipes out active live-tracking
+
+        if (email.isNotEmpty()) {
+            val task = _attachedTask.value?.title ?: "Focus Session"
+            val tag = _attachedTag.value.ifEmpty { "Study" }
+            com.example.api.DynamicCommandManager.executeMidSessionCommand("paused", timelineBeforePause, "pomodoro", task, tag)
+        }
+
+        com.example.util.FocusSessionDbHelper.handlePauseFocus(appContext)
  
         updateLocalInteractionTimestamp()
         stopAlarm()
@@ -2183,17 +2185,24 @@ object FocusTimerManager {
         
         val appContext = context.applicationContext
         val email = com.example.api.DynamicCommandManager.activeEmail
-        if (email.isNotEmpty()) {
-            val timeline = com.example.api.DynamicCommandManager.currentTimelineFlow.value
-            val task = _attachedTask.value?.title ?: "Focus Session"
-            val tag = _attachedTag.value.ifEmpty { "Study" }
-            com.example.api.DynamicCommandManager.executeMidSessionCommand("paused", timeline, "stopwatch", task, tag)
-        }
+        val timelineBeforePause = com.example.api.DynamicCommandManager.currentTimelineFlow.value
 
         val chunkMs = getCurrentChunkMs()
-        _accumulatedSessionTimeMs.value += chunkMs
-        _stopwatchSeconds.value = (_accumulatedSessionTimeMs.value / 1000).toInt()
         setLastResumeTimeMs(null) // Wipes out active live-tracking
+
+        if (timelineBeforePause.isEmpty()) {
+            _accumulatedSessionTimeMs.value += chunkMs
+        }
+
+        if (email.isNotEmpty()) {
+            val task = _attachedTask.value?.title ?: "Focus Session"
+            val tag = _attachedTag.value.ifEmpty { "Study" }
+            com.example.api.DynamicCommandManager.executeMidSessionCommand("paused", timelineBeforePause, "stopwatch", task, tag)
+        }
+
+        val totalSecs = (_accumulatedSessionTimeMs.value / 1000).toInt()
+        _stopwatchSeconds.value = totalSecs
+        _cumulativeSessionFocusSeconds.value = totalSecs
 
         updateLocalInteractionTimestamp()
         if (stopActiveAlarm) {
@@ -3288,7 +3297,8 @@ object FocusTimerManager {
         val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
         val cappedMinutes = if (durationMinutes > 360) 360 else durationMinutes
         val cappedSeconds = if (durationSeconds > 21600) 21600 else durationSeconds
-        val record = FocusRecord(startTime, endTime, taskTitle, cappedMinutes, todayStr, notes, cappedSeconds, tag, id = id, totalBreakMs = totalBreakMs)
+        val currentEmail = com.example.api.DevicePresenceManager.sanitizeEmail(com.example.api.DynamicCommandManager.activeEmail)
+        val record = FocusRecord(startTime, endTime, taskTitle, cappedMinutes, todayStr, notes, cappedSeconds, tag, id = id, totalBreakMs = totalBreakMs, userEmail = currentEmail)
         
         // --- DYNAMIC CAUSALITY GUARD ---
         val sessionStart = verifiedSessionStartMs.value ?: (com.example.util.StableTime.currentTimeMillis() - cappedSeconds * 1000L)
@@ -3325,7 +3335,8 @@ object FocusTimerManager {
                         dateString = todayStr,
                         startTime = startTime,
                         endTime = endTime,
-                        timestamp = System.currentTimeMillis()
+                        timestamp = System.currentTimeMillis(),
+                        userEmail = currentEmail
                     )
                     db.focusRecordDao().insertRecord(newDbRecord)
                     Log.d("FocusTimerManager", "Session safely locked into Room Database.")
@@ -3603,7 +3614,12 @@ object FocusTimerManager {
             try {
                 val db = com.example.data.AppDatabase.getInstance(context)
                 val dbHistory = db.localHistoryVaultDao().getAllHistoryDirect()
-                val mapped = dbHistory.map { record ->
+                val currentEmail = com.example.api.DevicePresenceManager.sanitizeEmail(com.example.api.DynamicCommandManager.activeEmail)
+                val filteredHistory = if (currentEmail.isNotEmpty()) {
+                    dbHistory.filter { it.userEmail.isEmpty() || com.example.api.DevicePresenceManager.sanitizeEmail(it.userEmail) == currentEmail }
+                } else dbHistory
+
+                val mapped = filteredHistory.map { record ->
                     FocusRecord(
                         startTime = record.start_time_formatted,
                         endTime = record.end_time_formatted,
@@ -3614,7 +3630,8 @@ object FocusTimerManager {
                         durationSeconds = (record.total_focus_ms / 1000).toInt(),
                         tag = record.subject,
                         id = record.record_id,
-                        totalBreakMs = record.total_break_ms
+                        totalBreakMs = record.total_break_ms,
+                        userEmail = record.userEmail
                     )
                 }
                 withContext(Dispatchers.Main) {

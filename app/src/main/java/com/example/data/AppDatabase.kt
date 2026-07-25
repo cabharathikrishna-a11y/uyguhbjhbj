@@ -143,7 +143,8 @@ data class FocusRecordEntity(
     val dateString: String = "", // e.g., "yyyy-MM-dd"
     val startTime: String = "",  // e.g., "14:30"
     val endTime: String = "",    // e.g., "14:55"
-    val timestamp: Long = System.currentTimeMillis() // Universal sorting anchor
+    val timestamp: Long = System.currentTimeMillis(), // Universal sorting anchor
+    @ColumnInfo(name = "user_email") val userEmail: String = ""
 )
 
 @Entity(tableName = "keep_notes")
@@ -603,7 +604,8 @@ data class LocalHistoryVault(
     @ColumnInfo(name = "last_modified_ms") val lastModifiedMs: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "is_manual_entry") val isManualEntry: Boolean = false,
     @ColumnInfo(name = "timeline_json") val timeline_json: String? = null,
-    @ColumnInfo(name = "timeline") val timeline: List<TimelineEvent> = emptyList()
+    @ColumnInfo(name = "timeline") val timeline: List<TimelineEvent> = emptyList(),
+    @ColumnInfo(name = "user_email") val userEmail: String = ""
 )
 
 @Entity(tableName = "local_shields_vault")
@@ -904,6 +906,21 @@ val MIGRATION_29_30 = object : Migration(29, 30) {
     }
 }
 
+val MIGRATION_30_31 = object : Migration(30, 31) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        try {
+            database.execSQL("ALTER TABLE `local_history_vault` ADD COLUMN `user_email` TEXT NOT NULL DEFAULT ''")
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        try {
+            database.execSQL("ALTER TABLE `focus_records` ADD COLUMN `user_email` TEXT NOT NULL DEFAULT ''")
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+}
+
 val autoMigrations = (13..19).map { startVersion ->
     object : Migration(startVersion, 20) {
         override fun migrate(database: SupportSQLiteDatabase) {
@@ -944,7 +961,7 @@ val autoMigrations = (13..19).map { startVersion ->
         SyllabusCompletionVault::class,
         com.example.model.ChatMessage::class
     ],
-    version = 30,
+    version = 31,
     exportSchema = true
 )
 @TypeConverters(TimelineConverters::class)
@@ -990,7 +1007,7 @@ abstract class AppDatabase : RoomDatabase() {
                     .addMigrations(
                         MIGRATION_12_13, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
                         MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
-                        MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, *autoMigrations
+                        MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, *autoMigrations
                     )
                     .build()
                     INSTANCE = instance

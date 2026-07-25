@@ -2053,26 +2053,17 @@ fun InAppPdfViewerDialog(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { scale = (scale - 0.25f).coerceAtLeast(0.5f) },
-                            enabled = scale > 0.5f
+                            onClick = { scale = (scale - 0.1f).coerceAtLeast(0.6f) },
+                            enabled = scale > 0.6f
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ZoomOut,
                                 contentDescription = "Zoom Out",
-                                tint = if (scale > 0.5f) Color.White else Color.Gray
+                                tint = if (scale > 0.6f) Color.White else Color.Gray
                             )
                         }
                         IconButton(
-                            onClick = { scale = 1.0f }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.RestartAlt,
-                                contentDescription = "Reset Zoom",
-                                tint = Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = { scale = (scale + 0.25f).coerceAtMost(3.0f) },
+                            onClick = { scale = (scale + 0.1f).coerceAtMost(3.0f) },
                             enabled = scale < 3.0f
                         ) {
                             Icon(
@@ -2081,15 +2072,46 @@ fun InAppPdfViewerDialog(
                                 tint = if (scale < 3.0f) Color.White else Color.Gray
                             )
                         }
-                        resolvedFile?.let { file ->
-                            IconButton(onClick = { openPdfInSystemApp(context, file) }) {
+
+                        var showMenu by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { showMenu = true }) {
                                 Icon(
-                                    imageVector = Icons.Default.OpenInNew,
-                                    contentDescription = "Open Externally",
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "More Options",
                                     tint = Color.White
                                 )
                             }
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                                modifier = Modifier.background(Color(0xFF1E1F2B))
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Reset Zoom", color = Color.White, fontSize = 13.sp) },
+                                    onClick = {
+                                        showMenu = false
+                                        scale = 1.0f
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.RestartAlt, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(16.dp))
+                                    }
+                                )
+                                resolvedFile?.let { file ->
+                                    DropdownMenuItem(
+                                        text = { Text("Open in Drive / External App", color = Color.White, fontSize = 13.sp) },
+                                        onClick = {
+                                            showMenu = false
+                                            openPdfInSystemApp(context, file)
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.OpenInNew, contentDescription = null, tint = Color(0xFF29B6F6), modifier = Modifier.size(16.dp))
+                                        }
+                                    )
+                                }
+                            }
                         }
+
                         IconButton(onClick = onDismiss) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -2209,7 +2231,7 @@ private fun PdfLazyPageItem(
 
     Card(
         modifier = Modifier
-            .fillMaxWidth(if (scale <= 1.0f) 0.96f else 1.0f)
+            .fillMaxWidth()
             .padding(horizontal = 8.dp),
         shape = RoundedCornerShape(4.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),

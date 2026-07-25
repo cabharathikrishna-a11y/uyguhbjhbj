@@ -2522,13 +2522,18 @@ fun FriendsFocusDetailsDialog(
 
         var liveActiveSecs = 0
         if (isMe) {
-            val isLocalFocusing = (FocusTimerManager.isTimerRunning.value || FocusTimerManager.isStopwatchActive.value) && FocusTimerManager.isFocusPhase.value && FocusTimerManager.pendingFocusReview.value == null
-            if (isLocalFocusing) {
-                liveActiveSecs = if (FocusTimerManager.isStopwatchActive.value) {
-                    FocusTimerManager.stopwatchSeconds.value
-                } else {
-                    FocusTimerManager.cumulativeSessionFocusSeconds.value
-                }
+            val isLocalActiveOrPaused = (FocusTimerManager.isTimerRunning.value || FocusTimerManager.isStopwatchActive.value || FocusTimerManager.isPaused.value) && FocusTimerManager.isFocusPhase.value && FocusTimerManager.pendingFocusReview.value == null
+            if (isLocalActiveOrPaused) {
+                liveActiveSecs = (FocusTimerManager.accumulatedSessionTimeMs.value / 1000).toInt()
+            }
+        } else if (filter == "Today") {
+            val peerRemote = viewModel.allUsers.value[username]
+            if (peerRemote != null) {
+                val isRelaxing = peerRemote.status.equals("Relaxing", ignoreCase = true) || peerRemote.status.equals("IDLE", ignoreCase = true) || peerRemote.status.isEmpty()
+                val activeSessionFocusMs = if (!isRelaxing) {
+                    com.example.api.TimelineSyncEngine.calculateAccumulatedFocusMs(peerRemote.timeline, peerRemote.status)
+                } else 0L
+                liveActiveSecs = (activeSessionFocusMs / 1000).toInt()
             }
         }
 
@@ -3087,21 +3092,20 @@ fun LiveDurationText(
             while (true) {
                 kotlinx.coroutines.delay(1000L)
                 if (isMe) {
-                    val isLocalFocusing = (FocusTimerManager.isTimerRunning.value || FocusTimerManager.isStopwatchActive.value) && FocusTimerManager.isFocusPhase.value && FocusTimerManager.pendingFocusReview.value == null
+                    val isLocalActiveOrPaused = (FocusTimerManager.isTimerRunning.value || FocusTimerManager.isStopwatchActive.value || FocusTimerManager.isPaused.value) && FocusTimerManager.isFocusPhase.value && FocusTimerManager.pendingFocusReview.value == null
                     val completedTodaySecs = FocusTimerManager.focusRecords.value.sumOf { FocusTimerManager.getOverlapSecondsForDate(it, systemTodayStr) }
                     val pendingSecs = FocusTimerManager.pendingFocusReview.value?.let { FocusTimerManager.getOverlapSecondsForDate(it, systemTodayStr) } ?: 0
-                    val activeSessionOverlap = if (isLocalFocusing) {
-                        if (FocusTimerManager.isStopwatchActive.value) {
-                            FocusTimerManager.stopwatchSeconds.value
-                        } else {
-                            FocusTimerManager.cumulativeSessionFocusSeconds.value
-                        }
+                    val activeSessionOverlap = if (isLocalActiveOrPaused) {
+                        (FocusTimerManager.accumulatedSessionTimeMs.value / 1000).toInt()
                     } else 0
                     liveSeconds = completedTodaySecs + pendingSecs + activeSessionOverlap
                 } else if (peerRemote != null) {
-                    val completedTodaySecs = peerRemote.todaysFocusRecords?.sumOf { FocusTimerManager.getOverlapSecondsForDate(it, systemTodayStr) } ?: 0
-                    val totalMs = peerRemote.accumulatedTimeMs ?: 0L
-                    liveSeconds = completedTodaySecs + (totalMs / 1000).toInt()
+                    val completedTodaySecs = peerRemote.devices?.values
+                        ?.filter { it.lastUpdateDate == systemTodayStr || it.lastUpdateDate.isNullOrEmpty() }
+                        ?.maxOfOrNull { (it.todayFocusMs / 1000).toInt() }
+                        ?: (peerRemote.todaysFocusRecords?.sumOf { FocusTimerManager.getOverlapSecondsForDate(it, systemTodayStr) } ?: 0)
+                    val activeSessionFocusMs = com.example.api.TimelineSyncEngine.calculateAccumulatedFocusMs(peerRemote.timeline, peerRemote.status)
+                    liveSeconds = completedTodaySecs + (activeSessionFocusMs / 1000).toInt()
                 }
             }
         }
@@ -9750,6 +9754,13 @@ fun VerticalCalendarTimelineView(
                                                 color = Color.Gray,
                                                 fontSize = 10.5.sp
                                             )
+                                            if (record.userEmail.isNotEmpty()) {
+                                                Text(
+                                                    text = "User: ${record.userEmail}",
+                                                    color = Color(0xFFAAAAAA),
+                                                    fontSize = 9.sp
+                                                )
+                                            }
                                         }
 
                                         Spacer(modifier = Modifier.width(8.dp))

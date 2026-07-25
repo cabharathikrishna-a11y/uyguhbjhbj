@@ -52,7 +52,8 @@ data class FocusRecord(
     val durationSeconds: Int = durationMinutes * 60,
     val tag: String = "",
     val id: String = java.util.UUID.randomUUID().toString(),
-    val totalBreakMs: Long = 0L
+    val totalBreakMs: Long = 0L,
+    val userEmail: String = ""
 )
 
 sealed class AiHandshakeState {
@@ -169,35 +170,30 @@ class AppViewModel(
             while (true) {
                 kotlinx.coroutines.delay(1000)
                 try {
-                    val status = com.example.api.DynamicCommandManager.currentStatusFlow.value
-                    if (status.lowercase() != "idle" && status.isNotEmpty()) {
-                        val mode = com.example.api.DynamicCommandManager.currentTimerModeFlow.value
-                        val timeline = com.example.api.DynamicCommandManager.currentTimelineFlow.value
+                    val isLocalActiveOrPaused = FocusTimerManager.isTimerRunning.value || FocusTimerManager.isStopwatchActive.value || FocusTimerManager.isPaused.value
+                    if (!isLocalActiveOrPaused) {
+                        val status = com.example.api.DynamicCommandManager.currentStatusFlow.value
+                        if (status.lowercase() != "idle" && status.isNotEmpty()) {
+                            val mode = com.example.api.DynamicCommandManager.currentTimerModeFlow.value
+                            val timeline = com.example.api.DynamicCommandManager.currentTimelineFlow.value
 
-                        val totalFocusMs = com.example.api.TimelineSyncEngine.calculateAccumulatedFocusMs(timeline, status)
-                        val elapsedSecs = (totalFocusMs / 1000).toInt()
-                        
-                        if (mode.lowercase() == "stopwatch") {
-                            if (!com.example.util.FocusTimerManager.isStopwatchActive.value) {
-                                com.example.util.FocusTimerManager.setStopwatchSeconds(elapsedSecs)
+                            val totalFocusMs = com.example.api.TimelineSyncEngine.calculateAccumulatedFocusMs(timeline, status)
+                            val elapsedSecs = (totalFocusMs / 1000).toInt()
+                            
+                            if (mode.lowercase() == "stopwatch") {
+                                FocusTimerManager.setStopwatchSeconds(elapsedSecs)
+                                FocusTimerManager.setCumulativeSessionFocusSeconds(0)
+                            } else {
+                                val focusMinsSetting = prefs.getInt("pomodoro_focus_duration_mins", 25)
+                                val timerDurationSecs = focusMinsSetting * 60
+                                val remainingSecs = maxOf(0, timerDurationSecs - elapsedSecs)
+                                FocusTimerManager.setTimerSecondsLeft(remainingSecs)
+                                FocusTimerManager.setCumulativeSessionFocusSeconds(elapsedSecs)
+                                FocusTimerManager.setStopwatchSeconds(0)
                             }
-                            com.example.util.FocusTimerManager.setCumulativeSessionFocusSeconds(0)
                         } else {
-                            val focusMinsSetting = prefs.getInt("pomodoro_focus_duration_mins", 25)
-                            val timerDurationSecs = focusMinsSetting * 60
-                            val remainingSecs = maxOf(0, timerDurationSecs - elapsedSecs)
-                            if (!com.example.util.FocusTimerManager.isTimerRunning.value) {
-                                com.example.util.FocusTimerManager.setTimerSecondsLeft(remainingSecs)
-                                com.example.util.FocusTimerManager.setCumulativeSessionFocusSeconds(elapsedSecs)
-                            }
-                            com.example.util.FocusTimerManager.setStopwatchSeconds(0)
-                        }
-                    } else {
-                        if (!com.example.util.FocusTimerManager.isStopwatchActive.value) {
-                            com.example.util.FocusTimerManager.setStopwatchSeconds(0)
-                        }
-                        if (!com.example.util.FocusTimerManager.isTimerRunning.value) {
-                            com.example.util.FocusTimerManager.setCumulativeSessionFocusSeconds(0)
+                            FocusTimerManager.setStopwatchSeconds(0)
+                            FocusTimerManager.setCumulativeSessionFocusSeconds(0)
                         }
                     }
                 } catch (e: Exception) {

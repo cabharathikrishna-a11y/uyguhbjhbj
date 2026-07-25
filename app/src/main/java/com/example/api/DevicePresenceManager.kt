@@ -297,22 +297,7 @@ object DevicePresenceManager {
                 }
             }
 
-            // Include current active live session time if timer or stopwatch is actively running/paused
-            val activeSessionMs = if (com.example.util.FocusTimerManager.isTimerRunning.value ||
-                                      com.example.util.FocusTimerManager.isStopwatchActive.value ||
-                                      com.example.util.FocusTimerManager.isPaused.value) {
-                com.example.util.FocusTimerManager.accumulatedSessionTimeMs.value
-            } else 0L
-
-            if (activeSessionMs > 0L) {
-                todayFocusMs += activeSessionMs
-                past7DaysFocusMs += activeSessionMs
-                past30DaysFocusMs += activeSessionMs
-                past50DaysFocusMs += activeSessionMs
-                allTimeFocusMs += activeSessionMs
-            }
-
-            // Adopt highest today focus from other devices using the FRESH localTodayFocusMs
+            // Adopt highest today focus from other devices using the FRESH localTodayFocusMs (completed history)
             adoptHighestTodayFocusMsFromOtherDevices(context, email, todayFocusMs)
 
             val dbUrl = FirebaseConfig.getDatabaseUrl(context)
